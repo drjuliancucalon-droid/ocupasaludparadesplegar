@@ -17796,7 +17796,7 @@ function PortalInformeViewer({ informe, empresaNombre, sbUrl, sbKey }) {
     if (!el) return;
     const w = window.open("", "_blank", "width=1100,height=850");
     if (!w) { alert("Permita ventanas emergentes para imprimir."); return; }
-    w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Informe Epidemiológico — ${empresaNombre}</title><script src="https://cdn.tailwindcss.com"><\/script><style>*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}body{font-family:sans-serif;padding:0;margin:0;}@media print{.no-print{display:none!important;}body{padding:8mm 10mm;}}@page{size:letter portrait;margin:0.8cm 1cm;}</style></head><body><div class="no-print" style="background:#1e3a5f;padding:10px 16px;display:flex;gap:10px;margin-bottom:16px;"><button onclick="window.print()" style="background:#10b981;color:white;border:none;padding:8px 20px;border-radius:6px;font-weight:900;cursor:pointer;">📥 Imprimir / PDF</button><button onclick="window.close()" style="background:#ef4444;color:white;border:none;padding:8px 14px;border-radius:6px;font-weight:900;cursor:pointer;">✕ Cerrar</button></div><div style="padding:16px;">${el.innerHTML}</div></body></html>`);
+    w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Informe Epidemiológico — ${empresaNombre}</title>${[...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => `<link rel="stylesheet" href="${l.href}">`).join("")}<style>*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}body{font-family:sans-serif;padding:0;margin:0;}@media print{.no-print{display:none!important;}body{padding:8mm 10mm;}}@page{size:letter portrait;margin:0.8cm 1cm;}</style></head><body><div class="no-print" style="background:#1e3a5f;padding:10px 16px;display:flex;gap:10px;margin-bottom:16px;"><button onclick="window.print()" style="background:#10b981;color:white;border:none;padding:8px 20px;border-radius:6px;font-weight:900;cursor:pointer;">📥 Imprimir / PDF</button><button onclick="window.close()" style="background:#ef4444;color:white;border:none;padding:8px 14px;border-radius:6px;font-weight:900;cursor:pointer;">✕ Cerrar</button></div><div style="padding:16px;">${el.innerHTML}</div></body></html>`);
     // FIX 2026-07-22: pdfinfo confirmó que el PDF real del Portal también sale
     // en PORTRAIT (612x792pt, "Microsoft Print To PDF"), no landscape como pedía
     // este @page — mismo driver que ignora el CSS. Eso rotaba 90° el contenido
@@ -35716,7 +35716,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
                 if (!w) { showAlert("Permita ventanas emergentes para imprimir."); return; }
                 w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"/>'
                   + '<title>[OCUPASALUD] Reporte - ' + (compName || "Empresa") + '</title>'
-                  + '<script src="https://cdn.tailwindcss.com"><\/script>'
+                  + [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => '<link rel="stylesheet" href="' + l.href + '">').join("")
                   + '<style>'
                   + '* { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }'
                   + 'body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; color: #111; margin: 0; padding: 10mm 12mm; }'

@@ -1,3 +1,8 @@
+/* Tailwind compilado en el build (ya no se descarga de cdn.tailwindcss.com) */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 .App {
   font-family: sans-serif;
   text-align: center;
