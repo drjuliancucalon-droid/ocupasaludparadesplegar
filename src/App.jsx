@@ -21329,7 +21329,7 @@ function AppInner() {
   const _ctxPortalEmpresa = () => ({
     userKey: currentUser?.user || "shared",
     dataType: "ocupacional",
-    firma: activeSignature || (() => { try { return _ls.getItem("siso_doctor_signature") || ""; } catch { return ""; } })(),
+    firma: activeSignature || (_puedeFirmaGlobal ? (() => { try { return _ls.getItem("siso_doctor_signature") || ""; } catch { return ""; } })() : ""),
     doctorData: {
       nombre: activeDoctorData?.nombre || currentUser?.name || "MÉDICO OCUPACIONAL",
       titulo: activeDoctorData?.titulo || "Médico Especialista en Salud Ocupacional",
@@ -21931,7 +21931,32 @@ function AppInner() {
   });
   const [ipsEditingEmpId, setIpsEditingEmpId] = useState(null);
   const activeDoctorData = currentUser?.doctorData || DEFAULT_DOCTOR_DATA;
-  const activeSignature = currentUser?.doctorData?.signature || doctorSignature;
+  // FIRMA DEL MÉDICO ACTIVO (2026-11-14): `siso_doctor_signature` es UNA sola firma global (la
+  // del administrador). Antes se usaba de respaldo para cualquier médico sin firma propia, y los
+  // documentos del Dr. John salían con SUS datos pero con la firma del Dr. Julian (también en
+  // los certificados que se publican al portal). Ahora: firma propia del usuario > (solo
+  // administradores) la global > ninguna (queda la línea de firma vacía, nunca la de otro médico).
+  const [firmaPropia, setFirmaPropia] = useState("");
+  useEffect(() => {
+    const u = currentUser?.user;
+    if (!u) { setFirmaPropia(""); return; }
+    let cancelado = false;
+    const k = "siso_doctor_signature_" + u;
+    let local = "";
+    try { local = _ls.getItem(k) || ""; } catch {}
+    setFirmaPropia(local);
+    if (!local && _WORKER_TOKEN) {
+      _workerGet(k).then((v) => {
+        if (!cancelado && typeof v === "string" && v.length > 100) {
+          setFirmaPropia(v);
+          try { _ls.setItem(k, v); } catch {}
+        }
+      }).catch(() => {});
+    }
+    return () => { cancelado = true; };
+  }, [currentUser?.user]);
+  const _puedeFirmaGlobal = currentUser?.role === "administrador" || currentUser?.role === "super_admin";
+  const activeSignature = currentUser?.doctorData?.signature || firmaPropia || (_puedeFirmaGlobal ? doctorSignature : "");
   // ── Bloque 4-A: useMemo para cómputos costosos (bajo rendimiento) ─────────
   const _memoPatients = React.useMemo(() => patientsList, [patientsList]);
   const _memoCompanies = React.useMemo(() => companies, [companies]);
@@ -27279,10 +27304,10 @@ const handleLogin = (u, p) => {
           // FALLBACK robusto: si activeSignature está vacío al cerrar
           // (state perdido tras refresh, sesión nueva, etc.), leer
           // directo de localStorage para garantizar firma en certificado.
-          _firma: activeSignature || (() => { try { return _ls.getItem("siso_doctor_signature") || ""; } catch { return ""; } })(),
+          _firma: activeSignature || (_puedeFirmaGlobal ? (() => { try { return _ls.getItem("siso_doctor_signature") || ""; } catch { return ""; } })() : ""),
         };
         // VERIFICACIÓN: si seguimos sin firma, intentar D1 antes de subir
-        if (!portalData._firma) {
+        if (!portalData._firma && _puedeFirmaGlobal) {
           try {
             const _firmaD1 = await _workerGet("siso_doctor_signature");
             if (_firmaD1 && typeof _firmaD1 === "string" && _firmaD1.length > 100) {
@@ -28013,8 +28038,15 @@ Esta historia clínica debe conservarse mínimo 20 años.
     if (!file) return;
     const reader = new FileReader();
     reader.onloadend = () => {
-      setDoctorSignature(reader.result);
-      _sync("siso_doctor_signature", reader.result);
+      if (_puedeFirmaGlobal) {
+        setDoctorSignature(reader.result);
+        _sync("siso_doctor_signature", reader.result);
+      } else {
+        const k = "siso_doctor_signature_" + (currentUser?.user || "");
+        setFirmaPropia(reader.result);
+        try { _ls.setItem(k, reader.result); } catch {}
+        _sbSet(k, reader.result);
+      }
       showAlert("Firma actualizada.");
     };
     reader.readAsDataURL(file);
@@ -46530,9 +46562,9 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
                 <div className="flex items-center gap-5">
                   {/* Preview */}
                   <div className="w-48 h-24 border-2 border-dashed border-violet-300 rounded-xl flex items-center justify-center bg-white overflow-hidden flex-shrink-0">
-                    {editForm.doctorData?.signature || doctorSignature ? (
+                    {editForm.doctorData?.signature || (editForm.user === currentUser?.user ? activeSignature : "") ? (
                       <img
-                        src={editForm.doctorData?.signature || doctorSignature}
+                        src={editForm.doctorData?.signature || (editForm.user === currentUser?.user ? activeSignature : "")}
                         alt="Firma"
                         className="max-h-full max-w-full object-contain p-1"
                       />
@@ -46587,7 +46619,7 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
                       <UploadCloud className="w-4 h-4" /> Subir Firma (PNG /
                       JPG)
                     </button>
-                    {(editForm.doctorData?.signature || doctorSignature) && (
+                    {(editForm.doctorData?.signature || (editForm.user === currentUser?.user ? activeSignature : "")) && (
                       <button
                         onClick={() => {
                           setEditForm((p) => ({
