@@ -2177,12 +2177,23 @@ const _compKeyCloud = (userId) => `siso_companies_${userId}`;
 // distintos (faltaban tensión arterial, antigüedad…, e imprimía HTML en crudo).
 // Diagnóstico CIE-10 de una incapacidad: usa el de la incapacidad y, si está vacío,
 // el diagnóstico principal / el primero de la lista (igual que la pantalla). 2026-12-23
+// Diagnóstico principal REAL de una HC: en una HC general, "Z10.0 - EXAMEN MÉDICO OCUPACIONAL"
+// es un valor heredado que no corresponde (el diagnóstico está en la lista de diagnósticos).
+const _dxPrincipalReal = (d) => {
+  if (!d) return "";
+  const p = String(d.diagnosticoPrincipal || "").trim();
+  const dx0 = (d.diagnosticos && d.diagnosticos[0]) || null;
+  const deLista = dx0 && (dx0.cie10 || dx0.descripcion) ? [dx0.cie10, dx0.descripcion].filter(Boolean).join(" - ") : "";
+  const esGeneral = d.type === "general";
+  if (p && !(esGeneral && /^Z10\.0\b/i.test(p))) return p;
+  return esGeneral ? deLista : (p || deLista);
+};
 const _cieIncapacidad = (d) => {
   const inc = (d && d.incapacidad) || {};
   const dx0 = (d && d.diagnosticos && d.diagnosticos[0]) || null;
   const deLista = dx0 && (dx0.cie10 || dx0.descripcion)
     ? [dx0.cie10, dx0.descripcion].filter(Boolean).join(" - ") : "";
-  return inc.diagnosticoCIE || inc.diagnostico || (d && d.diagnosticoPrincipal) || deLista || "--";
+  return inc.diagnosticoCIE || inc.diagnostico || _dxPrincipalReal(d) || deLista || "--";
 };
 const _hcCleanBuild = (ctx) => {
   const { activeDoctorData, activeSignature, currentUser, companies, data, dataType } = ctx;
@@ -2573,7 +2584,7 @@ const _hcCleanBuild = (ctx) => {
     // ═══ 14. DIAGNÓSTICOS CIE-10 ═══
     var dxList = data.diagnosticos?.length ? data.diagnosticos : [];
     sections.push(sec("🏥", "Diagnósticos CIE-10") + tb(
-      r2("Dx Principal", data.diagnosticoPrincipal||(dataType==="ocupacional"?"Z10.0":((dxList[0]&&((dxList[0].cie10||"")+" "+(dxList[0].descripcion||"")).trim())||"--")), "Dx Secundario 1", data.diagnosticoSecundario1||"") +
+      r2("Dx Principal", _dxPrincipalReal(data)||(dataType==="ocupacional"?"Z10.0":"--"), "Dx Secundario 1", data.diagnosticoSecundario1||"") +
       (data.diagnosticoSecundario2 ? r1("Dx Secundario 2", data.diagnosticoSecundario2) : "") +
       dxList.map(function(d,i) { return r1("Dx " + (i+1) + " (" + _e(d.tipo||"—") + ")", (d.cie10||"") + " " + (d.descripcion||"")); }).join("")
     ));
@@ -2857,7 +2868,7 @@ const _rePublicarPortalTodos = async (patients, activeDoctorData, activeSignatur
       recomendacionesMedicas: p.recomendacionesMedicas || "",
       recomendacionesOcupacionales: p.recomendacionesOcupacionales || "",
       recomendacionesChecklist: p.recomendacionesChecklist || {},
-      diagnosticoPrincipal: p.diagnosticoPrincipal || "",
+      diagnosticoPrincipal: _dxPrincipalReal(p),
       formulaMedicamentos: p.formulaMedicamentos || [],
       derivaciones: p.derivaciones || [],
       solicitudExamenes: p.solicitudExamenes || [],
@@ -12672,7 +12683,7 @@ const TabFormulaDerivacion = ({
         </div>
       </div>
       <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;padding:8px 12px;margin-top:8px;">
-        <p style="font-size:8.5pt;"><b>Diagnóstico:</b> ${_sanitize(data.diagnosticoPrincipal || (data.diagnosticos || [])[0]?.descripcion || "--")}</p>
+        <p style="font-size:8.5pt;"><b>Diagnóstico:</b> ${_sanitize(_dxPrincipalReal(data) || (data.diagnosticos || [])[0]?.descripcion || "--")}</p>
         <p style="font-size:8.5pt;"><b>Control en:</b> ${_sanitize(data.frecuenciaSeguimiento || data.plan?.controlEn || "--")}</p>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:16mm;padding-top:0;">
@@ -12764,7 +12775,7 @@ body{padding-top:52px;}
               .join("")
           : '<p style="color:#9ca3af;font-style:italic;text-align:center;padding:12px 0;">Sin medicamentos prescritos.</p>';
       const dx = _sanitize(
-        data.diagnosticoPrincipal ||
+        _dxPrincipalReal(data) ||
           (data.diagnosticos || [])[0]?.descripcion ||
           data.diagnosticos?.[0]?.cie10 ||
           "--"
@@ -12891,7 +12902,7 @@ body{padding-top:52px;}
           <p class="section-title" style="color:#134e4a;">&#129514; Solicitud de Exámenes Paraclínicos</p>
           ${exsHtml}
           <p style="font-size:8pt;color:#6b7280;margin-top:10px;padding-top:6px;border-top:1px solid #ccfbf1;">
-            <b>Diagnóstico:</b> ${_sanitize(data.diagnosticoPrincipal || (data.diagnosticos || [])[0]?.descripcion || "--")}
+            <b>Diagnóstico:</b> ${_sanitize(_dxPrincipalReal(data) || (data.diagnosticos || [])[0]?.descripcion || "--")}
           </p>
         </div>
         <div class="sig-block">
@@ -15016,7 +15027,7 @@ const _openPrintRecetaDeriv = (section, titleDoc, data, doctor, signature, miIPS
           ${m.indicaciones ? `<p style="font-size:8pt;color:#92400e;font-style:italic;margin:2px 0;">&#9888; ${_sanitize(m.indicaciones)}</p>` : ""}
         </div>
       </div>`).join("") : '<p style="color:#9ca3af;font-style:italic;text-align:center;padding:12px 0;">Sin medicamentos prescritos.</p>';
-    const dx = _sanitize(data.diagnosticoPrincipal || (data.diagnosticos || [])[0]?.descripcion || data.diagnosticos?.[0]?.cie10 || "--");
+    const dx = _sanitize(_dxPrincipalReal(data) || (data.diagnosticos || [])[0]?.descripcion || data.diagnosticos?.[0]?.cie10 || "--");
     const control = _sanitize(data.frecuenciaSeguimiento || data.plan?.controlEn || "--");
     bodyHtml = `<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;padding:10px 12px;margin-bottom:12px;">
         <p class="section-title" style="color:#065f46;">&#128138; Prescripción Médica</p>${medsHtml}
@@ -15055,7 +15066,7 @@ const _openPrintRecetaDeriv = (section, titleDoc, data, doctor, signature, miIPS
           </div></div>`).join("") : '<p style="color:#9ca3af;font-style:italic;text-align:center;padding:12px 0;">Sin exámenes solicitados.</p>';
     bodyHtml = `<div style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:4px;padding:10px 12px;margin-bottom:12px;">
         <p class="section-title" style="color:#134e4a;">&#129514; Solicitud de Exámenes Paraclínicos</p>${exsHtml}
-        <p style="font-size:8pt;color:#6b7280;margin-top:10px;padding-top:6px;border-top:1px solid #ccfbf1;"><b>Diagnóstico:</b> ${_sanitize(data.diagnosticoPrincipal || (data.diagnosticos || [])[0]?.descripcion || "--")}</p></div>
+        <p style="font-size:8pt;color:#6b7280;margin-top:10px;padding-top:6px;border-top:1px solid #ccfbf1;"><b>Diagnóstico:</b> ${_sanitize(_dxPrincipalReal(data) || (data.diagnosticos || [])[0]?.descripcion || "--")}</p></div>
       <div class="sig-block"><div class="sig-line"><div class="sig-line-top">Firma del Paciente / Responsable</div>
         <p style="font-size:7.5pt;color:#6b7280;margin:2px 0;">Nombre: _______________________</p></div>${sigDoc}</div>`;
   }
@@ -18757,14 +18768,14 @@ const PortalPublicoTrabajador = ({ sbUrl, sbKey, onVolver, autoLogin }) => {
     if (section === "formula") {
       const meds = res.formulaMedicamentos || [];
       const medsHtml = meds.length > 0 ? meds.map((m, i) => `<div class="med-card" style="display:flex;gap:8px;align-items:flex-start;"><span class="med-num">${i + 1}</span><div style="flex:1;"><p style="font-size:10pt;font-weight:900;color:#065f46;margin:0 0 2px 0;">${sf(m.nombre)} <span style="font-size:8pt;font-weight:400;color:#6b7280;">${sf(m.presentacion || "")}</span></p><p style="font-size:8.5pt;color:#374151;margin:1px 0;"><b>Dosis:</b> ${sf(m.dosis || "--")} · <b>Frec.:</b> ${sf(m.frecuencia || "--")} · <b>Duración:</b> ${sf(m.duracion || "--")}</p>${m.indicaciones ? `<p style="font-size:8pt;color:#92400e;font-style:italic;margin:2px 0;">⚠ ${sf(m.indicaciones)}</p>` : ""}</div></div>`).join("") : '<p style="color:#9ca3af;font-style:italic;text-align:center;padding:12px;">Sin medicamentos prescritos.</p>';
-      bodyHtml = `<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;padding:10px 12px;margin-bottom:12px;"><p class="sec-title" style="color:#065f46;">💊 Prescripción Médica</p>${medsHtml}<div style="margin-top:10px;border-top:1px solid #a7f3d0;padding-top:8px;font-size:8.5pt;"><p><b>Diagnóstico:</b> ${sf(res.diagnosticoPrincipal || "--")}</p></div></div>${sigBlock}`;
+      bodyHtml = `<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;padding:10px 12px;margin-bottom:12px;"><p class="sec-title" style="color:#065f46;">💊 Prescripción Médica</p>${medsHtml}<div style="margin-top:10px;border-top:1px solid #a7f3d0;padding-top:8px;font-size:8.5pt;"><p><b>Diagnóstico:</b> ${sf(_dxPrincipalReal(res) || "--")}</p></div></div>${sigBlock}`;
     } else if (section === "derivaciones") {
       const derivs = res.derivaciones || [];
       const derivHtml = derivs.length > 0 ? derivs.map((d, i) => `<div class="deriv-card"><div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;"><span style="background:#2563eb;color:white;border-radius:50%;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:8pt;font-weight:900;">${i + 1}</span><span style="font-size:10.5pt;font-weight:900;color:#1e3a8a;">${sf(d.especialidad || "--")}</span><span class="badge ${d.urgencia === "Urgente" ? "urgente" : d.urgencia === "Prioritaria" ? "prioritaria" : "electiva"}">${sf(d.urgencia || "Electiva")}</span></div><p style="font-size:8.5pt;color:#374151;margin:3px 0;"><b>Motivo:</b> ${sf(d.motivo || "--")}</p>${d.observaciones ? `<p style="font-size:8pt;color:#6b7280;font-style:italic;margin:2px 0;">${sf(d.observaciones)}</p>` : ""}</div>`).join("") : '<p style="color:#9ca3af;font-style:italic;text-align:center;padding:12px;">Sin derivaciones registradas.</p>';
       bodyHtml = `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:4px;padding:10px 12px;margin-bottom:12px;"><p class="sec-title" style="color:#1e3a8a;">🏥 Derivaciones / Interconsultas</p>${derivHtml}</div>${sigBlock}`;
     } else if (section === "examenes") {
       const exams = res.solicitudExamenes || [];
-      const diagTxt = res.solicitudExamenesDiag || res.diagnosticoPrincipal || "";
+      const diagTxt = res.solicitudExamenesDiag || _dxPrincipalReal(res) || "";
       const justTxt = res.solicitudExamenesJust || "";
       const examHtml = exams.length > 0 ? `<table style="width:100%;border-collapse:collapse;font-size:8.5pt;">
         <thead><tr style="background:#ccfbf1;"><th style="padding:5px 8px;text-align:left;border:1px solid #99f6e4;">Examen / Paraclínico</th><th style="padding:5px 8px;text-align:left;border:1px solid #99f6e4;">Fecha</th><th style="padding:5px 8px;text-align:center;border:1px solid #99f6e4;">Prioridad</th></tr></thead>
@@ -20609,6 +20620,12 @@ function AppInner() {
   // HC reabierta) no aparecían ni se podían imprimir dentro de la historia clínica.
   // Sin bucle: los botones manuales asignan la MISMA referencia a examList y a
   // data.solicitudExamenes, por lo que el efecto queda en no-op tras edición manual.
+  // HC general: "Z10.0 - EXAMEN MÉDICO OCUPACIONAL" heredado no corresponde → se limpia
+  useEffect(() => {
+    if (data.type === "general" && /^\s*Z10\.0\b/i.test(data.diagnosticoPrincipal || "")) {
+      setData((prev) => ({ ...prev, diagnosticoPrincipal: "" }));
+    }
+  }, [data.type, data.diagnosticoPrincipal]);
   useEffect(() => { setExamList(data.solicitudExamenes || []); }, [data.solicitudExamenes]);
   useEffect(() => { setDiagExamen(data.solicitudExamenesDiag || ""); }, [data.solicitudExamenesDiag]);
   useEffect(() => { setJustExamen(data.solicitudExamenesJust || ""); }, [data.solicitudExamenesJust]);
@@ -27288,7 +27305,7 @@ const handleLogin = (u, p) => {
           recomendacionesOcupacionales:
             closed.recomendacionesOcupacionales || "",
           recomendacionesChecklist: closed.recomendacionesChecklist || {},
-          diagnosticoPrincipal: closed.diagnosticoPrincipal || "",
+          diagnosticoPrincipal: _dxPrincipalReal(closed),
           // ── Documentos emitidos en la consulta ──────────────────────────────
           formulaMedicamentos: closed.formulaMedicamentos || [],
           derivaciones: closed.derivaciones || [],
@@ -28280,7 +28297,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
               recomendacionesOcupacionales:
                 p.recomendacionesOcupacionales || "",
               recomendacionesChecklist: p.recomendacionesChecklist || {},
-              diagnosticoPrincipal: p.diagnosticoPrincipal || "",
+              diagnosticoPrincipal: _dxPrincipalReal(p),
               // ── Documentos emitidos en la consulta ──────────────────────────
               formulaMedicamentos: p.formulaMedicamentos || [],
               derivaciones: p.derivaciones || [],
@@ -29190,7 +29207,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
                             if (sel.includes("prescripcion")) {
                               const meds = data.formulaMedicamentos || [];
                               const medsH = meds.length > 0 ? meds.map((m,i) => `<div class="mc" style="display:flex;gap:8px;align-items:flex-start;"><span style="background:#059669;color:white;border-radius:50%;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:8pt;font-weight:900;flex-shrink:0;">${i+1}</span><div style="flex:1;"><p style="font-size:10pt;font-weight:900;color:#065f46;margin:0 0 2px 0;">${_sanitize(m.nombre||"")} <span style="font-size:8pt;font-weight:400;color:#6b7280;">${_sanitize(m.presentacion||"")}</span></p><p style="font-size:8.5pt;color:#374151;margin:1px 0;"><b>Dosis:</b> ${_sanitize(m.dosis||"--")} · <b>Frec:</b> ${_sanitize(m.frecuencia||"--")} · <b>Dur:</b> ${_sanitize(m.duracion||"--")}</p>${m.indicaciones?`<p style="font-size:8pt;color:#92400e;font-style:italic;margin:2px 0;">⚠ ${_sanitize(m.indicaciones)}</p>`:""}</div></div>`).join("") : '<p style="color:#9ca3af;font-style:italic;text-align:center;padding:12px;">Sin medicamentos prescritos.</p>';
-                              const dx = _sanitize(data.diagnosticoPrincipal||(data.diagnosticos||[])[0]?.descripcion||"--");
+                              const dx = _sanitize(_dxPrincipalReal(data)||(data.diagnosticos||[])[0]?.descripcion||"--");
                               pages.push(`${pages.length>0?'<div class="pb">':''}<div>${_hdrGn("Prescripción Médica","#059669")}<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;padding:10px 12px;margin-bottom:12px;"><p class="sec" style="color:#065f46;">💊 Prescripción Médica</p>${medsH}<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;border-top:1px solid #a7f3d0;padding-top:8px;"><p style="font-size:8.5pt;"><b>Diagnóstico:</b> ${dx}</p><p style="font-size:8.5pt;"><b>Control en:</b> ${_sanitize(data.plan?.controlEn||data.frecuenciaSeguimiento||"--")}</p></div></div>${_sigGn}</div>${pages.length>0?'</div>':''}`);
                             }
                             if (sel.includes("examenes")) {
@@ -61709,7 +61726,7 @@ body{font-family:Arial,sans-serif;margin:0;background:#f5f5f5}
                         : "";
                     const dx =
                       (data.diagnosticos || [])[0]?.descripcion ||
-                      data.diagnosticoPrincipal ||
+                      _dxPrincipalReal(data) ||
                       "--";
                     bodyHtml = `<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;padding:10px 12px;margin-bottom:12px;"><p class="sec-title" style="color:#065f46;">&#128138; Prescripción Médica</p>${medsHtml}${planMeds}<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;border-top:1px solid #a7f3d0;padding-top:8px;"><p style="font-size:8.5pt;"><b>Diagnóstico:</b> ${dx}</p><p style="font-size:8.5pt;"><b>Control en:</b> ${
                       data.plan?.controlEn || "--"
@@ -62111,7 +62128,7 @@ body{padding-top:52px;}
                                     if (sel.includes("prescripcion")) {
                                       const meds = data.formulaMedicamentos || [];
                                       const medsH = meds.length > 0 ? meds.map((m,i) => `<div class="mc" style="display:flex;gap:8px;"><span style="background:#059669;color:white;border-radius:50%;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:8pt;font-weight:900;flex-shrink:0;">${i+1}</span><div style="flex:1;"><p style="font-size:10pt;font-weight:900;color:#065f46;margin:0 0 2px 0;">${_sanitize(m.nombre||"")} <span style="font-size:8pt;font-weight:400;color:#6b7280;">${_sanitize(m.presentacion||"")}</span></p><p style="font-size:8.5pt;color:#374151;margin:1px 0;"><b>Dosis:</b> ${_sanitize(m.dosis||"--")} · <b>Frec:</b> ${_sanitize(m.frecuencia||"--")} · <b>Dur:</b> ${_sanitize(m.duracion||"--")}</p>${m.indicaciones?`<p style="font-size:8pt;color:#92400e;font-style:italic;margin:2px 0;">⚠ ${_sanitize(m.indicaciones)}</p>`:""}</div></div>`).join("") : '<p style="color:#9ca3af;font-style:italic;text-align:center;padding:12px;">Sin medicamentos.</p>';
-                                      const dx = _sanitize(data.diagnosticoPrincipal||(data.diagnosticos||[])[0]?.descripcion||"--");
+                                      const dx = _sanitize(_dxPrincipalReal(data)||(data.diagnosticos||[])[0]?.descripcion||"--");
                                       pgsGn.push(`<div>${_hdrGn2("Prescripción Médica","#059669")}<div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:4px;padding:10px 12px;margin-bottom:12px;"><p class="sec" style="color:#065f46;">💊 Prescripción</p>${medsH}<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;border-top:1px solid #a7f3d0;padding-top:8px;"><p style="font-size:8.5pt;"><b>Diagnóstico:</b> ${dx}</p><p style="font-size:8.5pt;"><b>Control en:</b> ${_sanitize(data.plan?.controlEn||"--")}</p></div></div>${_sigBlockGn2}</div>`);
                                     }
                                     if (sel.includes("examenes")) {
@@ -62301,7 +62318,7 @@ body{padding-top:52px;}
                         <p>
                           <b>Diagnóstico:</b>{" "}
                           {(data.diagnosticos || [])[0]?.descripcion ||
-                            data.diagnosticoPrincipal ||
+                            _dxPrincipalReal(data) ||
                             "--"}
                         </p>
                         <p>
@@ -62698,7 +62715,7 @@ body{padding-top:52px;}
                           <p>
                             <b>Diagnóstico:</b>{" "}
                             {data.incapacidad?.diagnostico ||
-                              data.diagnosticoPrincipal ||
+                              _dxPrincipalReal(data) ||
                               "--"}
                           </p>
                         </div>
