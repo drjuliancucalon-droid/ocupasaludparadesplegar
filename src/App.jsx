@@ -28111,6 +28111,14 @@ Esta historia clínica debe conservarse mínimo 20 años.
         setFirmaPropia(reader.result);
         try { _ls.setItem(k, reader.result); } catch {}
         _sbSet(k, reader.result);
+        // También en doctorData.signature (tiene prioridad al imprimir): si no, gana la firma antigua.
+        const _ddNuevo = { ...(currentUser?.doctorData || {}), signature: reader.result };
+        setCurrentUser((prev) => ({ ...prev, doctorData: _ddNuevo }));
+        const _updU = usersList.map((u) => (u.user === currentUser?.user ? { ...u, doctorData: _ddNuevo } : u));
+        setUsersList(_updU);
+        _sync("siso_users", JSON.stringify(_updU));
+        _sbSet(`siso_doctor_data_${currentUser?.user}`, _ddNuevo);
+        _workerSet(`siso_doctor_data_${currentUser?.user}`, _ddNuevo)?.catch?.(() => {});
       }
       showAlert("Firma actualizada.");
     };
@@ -41451,7 +41459,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
       ? usersList.find((u) => u.user === billData.billDoctorId)
       : null;
     const _billDocData = _billDocUser?.doctorData || activeDoctorData;
-    const _billDocSig = _billDocUser?.doctorData?.firma || activeSignature;
+    const _billDocSig = _billDocUser ? (_billDocUser.doctorData?.signature || _billDocUser.doctorData?.firma || (_billDocUser.user === currentUser?.user ? activeSignature : "")) : activeSignature;
     return (
       <div className="min-h-screen bg-gray-50 font-sans p-8 print:bg-white print:p-0">
         <div className="max-w-4xl mx-auto">
@@ -45623,9 +45631,13 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
           userData.user === currentUser?.user
         ) {
           setCurrentUser((prev) => ({ ...prev, ...userData }));
-          if (userData.doctorData) {
-            _sbSet(`siso_doctor_data_${userData.user}`, userData.doctorData);
-          }
+        }
+        // Firma/datos del médico: SIEMPRE a la clave dedicada del usuario editado (no solo el propio),
+        // para que el administrador pueda fijar la firma de otro usuario y le llegue a ese usuario.
+        if (userData.doctorData) {
+          _sbSet(`siso_doctor_data_${userData.user}`, userData.doctorData);
+          _workerSet(`siso_doctor_data_${userData.user}`, userData.doctorData)?.catch?.(() => {});
+          try { _ls.setItem(`siso_doctor_data_${userData.user}`, JSON.stringify(userData.doctorData)); } catch {}
         }
         setUserEditId(null);
         showAlert("✅ Perfil guardado. Los cambios se aplican de inmediato para " + (userData.name || userData.user) + ".");
@@ -46699,13 +46711,9 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
                               signature: null,
                             },
                           }));
-                          if (
-                            currentUser?.id === editForm.id ||
-                            currentUser?.user === editForm.user
-                          ) {
-                            setDoctorSignature(null);
-                            _ls.removeItem("siso_doctor_signature");
-                          }
+                          try { _ls.removeItem("siso_doctor_signature_" + editForm.user); } catch {}
+                          _sbDelete("siso_doctor_signature_" + editForm.user);
+                          if (currentUser?.user === editForm.user) setFirmaPropia("");
                         }}
                         className="w-full bg-white text-red-500 border border-red-200 px-3 py-1.5 rounded-xl text-xs font-bold hover:bg-red-50 flex items-center justify-center gap-1"
                       >
@@ -49086,7 +49094,7 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
       ? usersList.find((u) => u.user === billData.billDoctorId)
       : null;
     const _billDocData = _billDocUser?.doctorData || activeDoctorData;
-    const _billDocSig = _billDocUser?.doctorData?.firma || activeSignature;
+    const _billDocSig = _billDocUser ? (_billDocUser.doctorData?.signature || _billDocUser.doctorData?.firma || (_billDocUser.user === currentUser?.user ? activeSignature : "")) : activeSignature;
     const SERVICIOS_CATALOGO = [
       {
         id: "s1",
@@ -50067,7 +50075,7 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
         ? usersList?.find((u) => u.user === billData.billDoctorId)
         : null;
     const _billDocData = _examDocUser2?.doctorData || activeDoctorData;
-    const _billDocSig = _examDocUser2?.doctorData?.firma || activeSignature;
+    const _billDocSig = _examDocUser2 ? (_examDocUser2.doctorData?.signature || _examDocUser2.doctorData?.firma || (_examDocUser2.user === currentUser?.user ? activeSignature : "")) : activeSignature;
     const EXAMENES_DB = [
       // ═══ LABORATORIO CLÍNICO — GENERALES/BÁSICOS ═══
       "Hemograma completo (CBC) [CUPS: 902210]",
@@ -61202,7 +61210,7 @@ body{font-family:Arial,sans-serif;margin:0;background:#f5f5f5}
         ? usersList.find((u) => u.user === billData.billDoctorId)
         : null;
       const _billDocData = _billDocUser?.doctorData || activeDoctorData;
-      const _billDocSig = _billDocUser?.doctorData?.firma || activeSignature;
+      const _billDocSig = _billDocUser ? (_billDocUser.doctorData?.signature || _billDocUser.doctorData?.firma || (_billDocUser.user === currentUser?.user ? activeSignature : "")) : activeSignature;
       return (
         <div className="min-h-screen flex flex-col bg-gray-100 font-sans print:bg-white">
           {saveStatus === "saved" && (
