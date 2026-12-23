@@ -21407,7 +21407,7 @@ function AppInner() {
   const _ctxPortalEmpresa = () => ({
     userKey: currentUser?.user || "shared",
     dataType: "ocupacional",
-    firma: activeSignature || (_puedeFirmaGlobal ? (() => { try { return _ls.getItem("siso_doctor_signature") || ""; } catch { return ""; } })() : ""),
+    firma: activeSignature || "",
     doctorData: {
       nombre: activeDoctorData?.nombre || currentUser?.name || "MÉDICO OCUPACIONAL",
       titulo: activeDoctorData?.titulo || "Médico Especialista en Salud Ocupacional",
@@ -22034,7 +22034,7 @@ function AppInner() {
     return () => { cancelado = true; };
   }, [currentUser?.user]);
   const _puedeFirmaGlobal = currentUser?.role === "administrador" || currentUser?.role === "super_admin";
-  const activeSignature = currentUser?.doctorData?.signature || firmaPropia || (_puedeFirmaGlobal ? doctorSignature : "");
+  const activeSignature = currentUser?.doctorData?.signature || firmaPropia || "";
   // ── Bloque 4-A: useMemo para cómputos costosos (bajo rendimiento) ─────────
   const _memoPatients = React.useMemo(() => patientsList, [patientsList]);
   const _memoCompanies = React.useMemo(() => companies, [companies]);
@@ -27382,19 +27382,9 @@ const handleLogin = (u, p) => {
           // FALLBACK robusto: si activeSignature está vacío al cerrar
           // (state perdido tras refresh, sesión nueva, etc.), leer
           // directo de localStorage para garantizar firma en certificado.
-          _firma: activeSignature || (_puedeFirmaGlobal ? (() => { try { return _ls.getItem("siso_doctor_signature") || ""; } catch { return ""; } })() : ""),
+          _firma: activeSignature || "",
         };
-        // VERIFICACIÓN: si seguimos sin firma, intentar D1 antes de subir
-        if (!portalData._firma && _puedeFirmaGlobal) {
-          try {
-            const _firmaD1 = await _workerGet("siso_doctor_signature");
-            if (_firmaD1 && typeof _firmaD1 === "string" && _firmaD1.length > 100) {
-              portalData._firma = _firmaD1;
-              // Repoblar localStorage para próximos cierres
-              try { _ls.setItem("siso_doctor_signature", _firmaD1); } catch {}
-            }
-          } catch {}
-        }
+        // (Sin respaldo a la firma global: nunca usar la firma de otro médico.)
         // ═════════════════════════════════════════════════════════════════════
         // PUBLICACIÓN AL PORTAL — BLOQUEANTE A D1 + BACKUP SB
         // (fix 2026-06-10: garantiza que cada HC cerrada aparezca en portal
@@ -28116,10 +28106,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
     if (!file) return;
     const reader = new FileReader();
     reader.onloadend = () => {
-      if (_puedeFirmaGlobal) {
-        setDoctorSignature(reader.result);
-        _sync("siso_doctor_signature", reader.result);
-      } else {
+      {
         const k = "siso_doctor_signature_" + (currentUser?.user || "");
         setFirmaPropia(reader.result);
         try { _ls.setItem(k, reader.result); } catch {}
@@ -28138,7 +28125,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
       // If this is the currently active user, also capture the live doctorSignature state
       const isActive = u.id === currentUser?.id || u.user === currentUser?.user;
       const sig =
-        u.doctorData?.signature || (isActive ? doctorSignature : null);
+        u.doctorData?.signature || null;
       return {
         ...u,
         doctorData: {
@@ -45639,11 +45626,6 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
           if (userData.doctorData) {
             _sbSet(`siso_doctor_data_${userData.user}`, userData.doctorData);
           }
-          if (userData.doctorData?.signature) {
-            setDoctorSignature(userData.doctorData.signature);
-            _sync("siso_doctor_signature", userData.doctorData.signature);
-            _sbSet("siso_doctor_signature", userData.doctorData.signature);
-          }
         }
         setUserEditId(null);
         showAlert("✅ Perfil guardado. Los cambios se aplican de inmediato para " + (userData.name || userData.user) + ".");
@@ -46693,13 +46675,6 @@ RESPONDE ÚNICAMENTE JSON VÁLIDO sin texto previo ni bloques markdown:
                             },
                           }));
                           // Si es el usuario actual, actualizar firma activa también
-                          if (
-                            currentUser?.id === editForm.id ||
-                            currentUser?.user === editForm.user
-                          ) {
-                            setDoctorSignature(sig);
-                            _sync("siso_doctor_signature", sig);
-                          }
                         };
                         r.readAsDataURL(file);
                         e.target.value = null;
