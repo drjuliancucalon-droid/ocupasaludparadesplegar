@@ -7500,6 +7500,7 @@ const AI_PROVIDERS = {
       // con el mejor modelo antes de bajar de calidad. Con N keys eso es N×
       // cupo real en alta capacidad (cada key de AI Studio tiene cuota propia).
       const _keysMuertas = new Set(); // keys inválidas: no reintentarlas con otros modelos
+      const _estadosGem = {}; // diagnóstico: cuántas veces cada código de error (429, 404...)
       for (const model of tryModels) {
         for (const key of apiKeys) {
           if (_keysMuertas.has(key)) continue;
@@ -7535,6 +7536,7 @@ const AI_PROVIDERS = {
               const errData = await res.json().catch(() => ({}));
               const msg = errData?.error?.message || res.statusText;
               lastErr = new Error(`Gemini/${model} [${res.status}]: ${msg}`);
+              _estadosGem[res.status] = (_estadosGem[res.status] || 0) + 1;
               // 401/403 = key inválida → marcarla muerta (no sirve con ningún modelo)
               if (res.status === 401 || res.status === 403) { _keysMuertas.add(key); continue; }
               if (
@@ -7580,6 +7582,10 @@ const AI_PROVIDERS = {
       // devolverla marcada para que la capa superior avise al usuario en vez
       // de dejarlo sin nada.
       if (_truncadaFallback) return { ..._truncadaFallback, truncated: true };
+      if (lastErr && Object.keys(_estadosGem).length) {
+        const _res = Object.entries(_estadosGem).map(([c, n]) => `${c}×${n}`).join(", ");
+        lastErr = new Error(`${lastErr.message} · resumen: errores ${_res} (${apiKeys.length} key${apiKeys.length > 1 ? "s" : ""})`);
+      }
       throw (
         lastErr ||
         new Error(
@@ -24374,6 +24380,7 @@ function AppInner() {
         ...PRIORITY_ORDER.filter((k) => k !== activeKey),
       ].filter((v, i, a) => a.indexOf(v) === i); // deduplicar
       let lastError = null;
+      let _motivoPrev = ""; // motivo del fallo del proveedor anterior (se muestra junto al actual)
       const _pLabels = { gemini: "Gemini", openrouter: "OpenRouter", groq: "Groq", cerebras: "Cerebras" };
       const _validProviders = fallbackOrder.filter(k => {
         const key = aiConfig.keys?.[k];
@@ -24390,7 +24397,7 @@ function AppInner() {
         const key = aiConfig.keys?.[providerKey];
         const _label = _pLabels[providerKey] || providerKey;
         const _isLast = _pi === _validProviders.length - 1;
-        setAiProviderStatus(`🔄 ${_label}${_validProviders.length > 1 ? ` (${_pi + 1}/${_validProviders.length})` : ""}...`);
+        setAiProviderStatus(`🔄 ${_label}${_validProviders.length > 1 ? ` (${_pi + 1}/${_validProviders.length})` : ""}...${_motivoPrev ? " · " + _motivoPrev : ""}`);
         // Gemini recibe siempre el prompt completo; cualquier respaldo más
         // débil recibe la variante liviana (si el llamador proporcionó una).
         const _promptAEnviar = (promptLigero && providerKey !== "gemini") ? promptLigero : prompt;
@@ -24416,6 +24423,7 @@ function AppInner() {
           if (expectJson && _vinoTruncada) {
             setAiProviderStatus(`⚠️ ${_label}: respuesta incompleta (truncada) → ${_isLast ? "sin más proveedores" : "probando siguiente..."}`);
             lastError = new Error(`${_label}: la respuesta llegó truncada/incompleta`);
+            _motivoPrev = `${_label}: respuesta truncada`;
             continue;
           }
           if (text && text.trim().length > 10) {
@@ -24443,6 +24451,7 @@ function AppInner() {
           }
           // Respuesta vacía: continuar con siguiente
           setAiProviderStatus(`⚠️ ${_label}: sin respuesta → ${_isLast ? "sin más proveedores" : "probando siguiente..."}`);
+          _motivoPrev = `${_label}: sin respuesta`;
         } catch (e) {
           const msg = e.message || "";
           const isRateLimit = msg.includes("429") || msg.toLowerCase().includes("rate limit") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("too many");
@@ -24458,6 +24467,10 @@ function AppInner() {
             console.warn(`[IA] ${providerKey} falló: ${msg}`);
           }
           lastError = e;
+          {
+            const _res = msg.includes("resumen:") ? msg.split("resumen:")[1].trim() : "";
+            _motivoPrev = `${_label}: ${_res || (isRateLimit ? "cuota agotada (429)" : isAuthError ? "key inválida" : msg.substring(0, 70))}`;
+          }
           // Continuar con el siguiente proveedor en todos los casos
         }
       }
