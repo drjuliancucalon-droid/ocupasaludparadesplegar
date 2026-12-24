@@ -27310,7 +27310,10 @@ const handleLogin = (u, p) => {
           // FECHA ELEGIDA POR EL USUARIO (permite cierre retroactivo)
           fechaCierre: fechaCierreElegida,
           // Si fechaExamen no estaba, usar la misma elegida
-          fechaExamen: data.fechaExamen || fechaCierreElegida,
+          fechaExamen: fechaCierreElegida || data.fechaExamen,
+          ...(data.fechaExamen && fechaCierreElegida && data.fechaExamen !== fechaCierreElegida
+            ? { _fechaExamenOriginal: data._fechaExamenOriginal || data.fechaExamen }
+            : {}),
           _cierreRetroactivo: fechaCierreElegida !== _hoy ? true : undefined,
         };
         setData(closed);
@@ -35617,14 +35620,17 @@ Esta historia clínica debe conservarse mínimo 20 años.
       const asig = secU?.medicosAsignados || [];
       return asig.length > 0 ? asig : null;
     })();
+    const _enRangoRep = (f) =>
+      !!f &&
+      (!reportStartDate || f >= reportStartDate) &&
+      (!reportEndDate || f <= reportEndDate);
     const filtered = _reportEmpId
       ? patientsList.filter(
           (p) =>
             p.empresaId === _reportEmpId &&
             p.fechaExamen &&
             !p._archivado &&
-            (reportStartDate ? p.fechaExamen >= reportStartDate : true) &&
-            (reportEndDate ? p.fechaExamen <= reportEndDate : true) &&
+            (_enRangoRep(p.fechaExamen) || _enRangoRep(String(p.fechaCierre || "").slice(0, 10))) &&
             (selectedMedicoReport ? p._medicoId === selectedMedicoReport : true) &&
             (_secMedVisibles ? _secMedVisibles.includes(p._medicoId) || !p._medicoId : true)
         )
@@ -37731,6 +37737,40 @@ Esta historia clínica debe conservarse mínimo 20 años.
               // _generarCertificadoHTMLNormalizado produce el HTML canónico.
               // Para 1 cert → abre el documento completo sin modificarlo.
               // Para N certs → reutiliza el CSS del mismo generador + concatena cuerpos.
+              const corregirFechaExamen = (p) => {
+                const sugerida = p.fechaCierre ? String(p.fechaCierre).slice(0, 10) : p.fechaExamen;
+                showPrompt(
+                  "📅 Fecha real del examen de " + (p.nombres || "") + " (AAAA-MM-DD).\nDéjelo vacío para usar la fecha de cierre: " + sugerida,
+                  async (v) => {
+                    const nueva = String(v || "").trim() || sugerida;
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(nueva) || isNaN(new Date(nueva))) {
+                      showAlert("Fecha inválida. Use el formato AAAA-MM-DD, por ejemplo 2026-12-23.");
+                      return;
+                    }
+                    if (nueva === p.fechaExamen) return;
+                    const list = patientsListRef.current.map((h) =>
+                      h.id === p.id
+                        ? {
+                            ...h,
+                            fechaExamen: nueva,
+                            _fechaExamenOriginal: h._fechaExamenOriginal || h.fechaExamen,
+                            _fechaExamenCambios: [
+                              ...(h._fechaExamenCambios || []),
+                              { de: h.fechaExamen, a: nueva, por: currentUser?.user || "", cuando: new Date().toISOString() },
+                            ],
+                          }
+                        : h
+                    );
+                    setPatientsList(list);
+                    const ok = await _syncPatients(list);
+                    showAlert(
+                      ok
+                        ? "✅ Fecha corregida a " + nueva + ". El certificado ya sale con esa fecha.\n\nSi ya estaba publicado en el portal, pulse «Publicar en portal» para actualizarlo."
+                        : "⚠️ La fecha se corrigió en este equipo pero no pudo guardarse en la nube; quedó en cola de reintento. Verifique el aviso «HCs sin respaldo»."
+                    );
+                  }
+                );
+              };
               const printSelectedCerts = () => {
                 if (selectedList.length === 0) return;
                 const docData = activeDoctorData || {};
@@ -38141,6 +38181,20 @@ Esta historia clínica debe conservarse mínimo 20 años.
                                 <p className="text-[9px] text-gray-400 mt-0.5">
                                   {p.fechaExamen || "--"}
                                 </p>
+                                {p.fechaCierre && String(p.fechaCierre).slice(0, 10) !== p.fechaExamen && (
+                                  <p className="text-[9px] text-amber-600 font-bold">
+                                    Cerrada {String(p.fechaCierre).slice(0, 10)}
+                                  </p>
+                                )}
+                                {!currentUser?.empresaId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => corregirFechaExamen(p)}
+                                    className="text-[9px] font-bold text-blue-600 hover:underline"
+                                  >
+                                    ✏️ Corregir fecha
+                                  </button>
+                                )}
                               </div>
                               <button
                                 onClick={() => {
