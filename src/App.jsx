@@ -1915,6 +1915,49 @@ const _sbDelete = async (key) => {
   } catch {}
   return d1Ok || sbOk;
 };
+// Registros con el MISMO id repetidos en la lista de pacientes (visto en producción: una HC
+// aparecía 3-4 veces). Se queda con la mejor copia: cerrada > abierta, luego la de cierre más
+// reciente, luego más ediciones; en empate gana la posterior. Los registros sin id no se tocan.
+const _dedupPorId = (list) => {
+  if (!Array.isArray(list)) return list;
+  const rango = (p) => [
+    p?.estadoHistoria === "Cerrada" ? 1 : 0,
+    String(p?.fechaCierre || "").slice(0, 10),
+    Number(p?.conteoEdiciones || 0),
+  ];
+  const mejorQue = (a, b) => {
+    const ra = rango(a), rb = rango(b);
+    for (let i = 0; i < 3; i++) {
+      if (ra[i] > rb[i]) return true;
+      if (ra[i] < rb[i]) return false;
+    }
+    return true;
+  };
+  const mejor = new Map();
+  list.forEach((p, i) => {
+    if (!p?.id) return;
+    const cur = mejor.get(p.id);
+    if (!cur || mejorQue(p, cur.p)) mejor.set(p.id, { p, i });
+  });
+  return list.filter((p, i) => !p?.id || mejor.get(p.id).i === i);
+};
+// Guarda la firma de un médico en TODOS los sitios (equipo, IndexedDB y nube) y devuelve si la
+// nube la recibió. Antes la nube se escribía "dispara y olvida": si fallaba nadie se enteraba y
+// la firma se perdía al volver a ingresar.
+const _guardarFirmaMedico = async (user, firma, doctorData) => {
+  const kSig = "siso_doctor_signature_" + user;
+  const kDat = "siso_doctor_data_" + user;
+  try { _ls.setItem(kSig, firma); } catch {}
+  try { await _idbSet(kSig, firma); } catch {}
+  let okSig = false, okDat = false;
+  for (let i = 0; i < 3 && !(okSig && okDat); i++) {
+    if (!okSig) okSig = !!(await _workerSet(kSig, firma).catch(() => false));
+    if (!okDat) okDat = !!(await _workerSet(kDat, doctorData).catch(() => false));
+    if (!(okSig && okDat)) await new Promise((r) => setTimeout(r, 1500));
+  }
+  _sbSet(kSig, firma).catch(() => {});
+  return okSig && okDat;
+};
 const _sbQueue = {
   pending: {},
   flush: async () => {
@@ -22029,12 +22072,23 @@ function AppInner() {
     let local = "";
     try { local = _ls.getItem(k) || ""; } catch {}
     setFirmaPropia(local);
+    if (!local) {
+      // respaldo en IndexedDB (la firma pesa y localStorage puede estar lleno)
+      _idbGet(k).then((v) => {
+        if (!cancelado && typeof v === "string" && v.length > 100) setFirmaPropia((a) => a || v);
+      }).catch(() => {});
+    }
     if (!local && _WORKER_TOKEN) {
       _workerGet(k).then((v) => {
         if (!cancelado && typeof v === "string" && v.length > 100) {
           setFirmaPropia(v);
           try { _ls.setItem(k, v); } catch {}
         }
+      }).catch(() => {});
+    } else if (local && local.length > 100 && _WORKER_TOKEN) {
+      // la firma existe en este equipo pero quizá nunca llegó a la nube: subirla si falta
+      _workerGet(k).then((v) => {
+        if (!cancelado && !(typeof v === "string" && v.length > 100)) _workerSet(k, local).catch(() => {});
       }).catch(() => {});
     }
     return () => { cancelado = true; };
@@ -28123,10 +28177,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
     const reader = new FileReader();
     reader.onloadend = () => {
       {
-        const k = "siso_doctor_signature_" + (currentUser?.user || "");
         setFirmaPropia(reader.result);
-        try { _ls.setItem(k, reader.result); } catch {}
-        _sbSet(k, reader.result);
         // También en doctorData.signature (tiene prioridad al imprimir): si no, gana la firma antigua.
         const _ddNuevo = { ...(currentUser?.doctorData || {}), signature: reader.result };
         setCurrentUser((prev) => ({ ...prev, doctorData: _ddNuevo }));
@@ -28134,9 +28185,14 @@ Esta historia clínica debe conservarse mínimo 20 años.
         setUsersList(_updU);
         _sync("siso_users", JSON.stringify(_updU));
         _sbSet(`siso_doctor_data_${currentUser?.user}`, _ddNuevo);
-        _workerSet(`siso_doctor_data_${currentUser?.user}`, _ddNuevo)?.catch?.(() => {});
+        _guardarFirmaMedico(currentUser?.user || "", reader.result, _ddNuevo).then((ok) =>
+          showAlert(
+            ok
+              ? "✅ Firma guardada en este equipo y en la nube. No tendrá que volver a subirla."
+              : "⚠️ La firma quedó en este equipo pero NO se pudo guardar en la nube. Revise su conexión y vuelva a subirla; si el aviso se repite, avíseme."
+          )
+        );
       }
-      showAlert("Firma actualizada.");
     };
     reader.readAsDataURL(file);
     e.target.value = null;
@@ -35625,7 +35681,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
       (!reportStartDate || f >= reportStartDate) &&
       (!reportEndDate || f <= reportEndDate);
     const filtered = _reportEmpId
-      ? patientsList.filter(
+      ? _dedupPorId(patientsList).filter(
           (p) =>
             p.empresaId === _reportEmpId &&
             p.fechaExamen &&
@@ -38132,7 +38188,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
                           const esNoApto = conceptoLower.includes("no apto");
                           return (
                             <div
-                              key={p.id || idx}
+                              key={(p.id || "sin-id") + "-" + idx}
                               className={`flex items-center gap-3 px-4 py-3 transition ${
                                 isChecked ? "bg-blue-50" : "hover:bg-gray-50"
                               }`}
