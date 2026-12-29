@@ -22095,6 +22095,54 @@ function AppInner() {
   }, [currentUser?.user]);
   const _puedeFirmaGlobal = currentUser?.role === "administrador" || currentUser?.role === "super_admin";
   const activeSignature = currentUser?.doctorData?.signature || firmaPropia || "";
+  // FIRMA POR HC (2026-12-29): en Reportes cada certificado lleva la firma del médico
+  // DUEÑO de la HC (_medicoId), no la de quien tiene la sesión abierta. Orden: firma
+  // actual del médico dueño → firma guardada en la HC al cerrarla (_firma).
+  const _firmasMedicosCacheRef = React.useRef({});
+  const [, _setFirmasMedicosTick] = React.useState(0);
+  const _precargarFirmasMedicos = async (lista) => {
+    const cache = _firmasMedicosCacheRef.current;
+    const pend = [...new Set((lista || []).map((p) => p?._medicoId).filter((mu) => mu && mu !== currentUser?.user && !(mu in cache)))];
+    if (pend.length === 0) return;
+    pend.forEach((mu) => { cache[mu] = null; });
+    await Promise.all(pend.map(async (mu) => {
+      const u = usersList.find((x) => x.user === mu);
+      let dd = u?.doctorData || null;
+      let sig = typeof dd?.signature === "string" ? dd.signature : "";
+      try {
+        if (!sig) {
+          const s = await _workerGet(`siso_doctor_signature_${mu}`);
+          if (typeof s === "string" && s.startsWith("data:image")) sig = s;
+        }
+        if (!dd || !sig) {
+          const d = await _workerGet(`siso_doctor_data_${mu}`);
+          if (d && typeof d === "object") {
+            dd = dd || d;
+            if (!sig && typeof d.signature === "string") sig = d.signature;
+          }
+        }
+      } catch (e) { console.warn("[firma médico]", mu, e?.message); }
+      cache[mu] = { dd, sig };
+    }));
+    _setFirmasMedicosTick((t) => t + 1);
+  };
+  const _firmaDeHC = (p) => {
+    const mu = p?._medicoId || "";
+    const propia = !mu || mu === currentUser?.user;
+    const c = propia ? null : _firmasMedicosCacheRef.current[mu];
+    const dd = propia
+      ? (activeDoctorData || {})
+      : (c?.dd || usersList.find((x) => x.user === mu)?.doctorData || activeDoctorData || {});
+    const firmaHC = typeof p?._firma === "string" && p._firma.startsWith("data:image") ? p._firma : "";
+    const sig = (propia ? activeSignature : (c?.sig || dd?.signature || "")) || firmaHC || "";
+    return { dd, sig };
+  };
+  const _certsSinFirma = (lista) =>
+    (lista || []).filter((p) => !_firmaDeHC(p).sig).map((p) => p.nombres || p.docNumero || "?");
+  const _avisoSinFirma = (nombres) =>
+    `⚠️ ${nombres.length} certificado${nombres.length > 1 ? "s" : ""} sin firma del médico:\n• ` +
+    nombres.slice(0, 8).join("\n• ") + (nombres.length > 8 ? `\n… y ${nombres.length - 8} más` : "") +
+    `\n\nEl médico de esa historia debe subir su firma (botón "Firma" del panel principal).`;
   // ── Bloque 4-A: useMemo para cómputos costosos (bajo rendimiento) ─────────
   const _memoPatients = React.useMemo(() => patientsList, [patientsList]);
   const _memoCompanies = React.useMemo(() => companies, [companies]);
@@ -37788,6 +37836,7 @@ Esta historia clínica debe conservarse mínimo 20 años.
                 allIds.length > 0 && allIds.every((id) => certSelected[id]);
               const someChecked = allIds.some((id) => certSelected[id]);
               const selectedList = filtered.filter((p) => certSelected[p.id]);
+              _precargarFirmasMedicos(filtered);
 
               // ── CERT-FIX: Reportes usa EXACTAMENTE el mismo HTML que la HC ──────
               // _generarCertificadoHTMLNormalizado produce el HTML canónico.
@@ -37831,16 +37880,19 @@ Esta historia clínica debe conservarse mínimo 20 años.
                 if (selectedList.length === 0) return;
                 const docData = activeDoctorData || {};
                 const sig = activeSignature || "";
+                const _sinFP = _certsSinFirma(selectedList);
+                if (_sinFP.length > 0) showAlert(_avisoSinFirma(_sinFP));
                 if (selectedList.length === 1) {
                   // ── Certificado individual: idéntico a "Ver Certificado" en la HC ──
                   const _miIPSCert = currentUser?.empresaId
                     ? companies.find((c) => c.id === currentUser.empresaId) ||
                       null
                     : null;
+                  const _f1 = _firmaDeHC(selectedList[0]);
                   const html = _generarCertificadoHTMLNormalizado(
                     selectedList[0],
-                    docData,
-                    sig,
+                    _f1.dd,
+                    _f1.sig,
                     _miIPSCert
                   );
                   const w = window.open("", "_blank", "width=920,height=1150");
@@ -37876,10 +37928,11 @@ Esta historia clínica debe conservarse mínimo 20 años.
                   const sharedHead = headMatch ? headMatch[1] : "";
                   const certs = selectedList
                     .map((p, idx) => {
+                      const _fM = _firmaDeHC(p);
                       const full = _generarCertificadoHTMLNormalizado(
                         p,
-                        docData,
-                        sig,
+                        _fM.dd,
+                        _fM.sig,
                         _miIPSCertM
                       );
                       const bm = full.match(/<body[^>]*>([\s\S]*)<\/body>/i);
@@ -37982,8 +38035,14 @@ Esta historia clínica debe conservarse mínimo 20 años.
                         <button
                           onClick={async () => {
                             if (selectedList.length === 0) { showAlert("Seleccione al menos un certificado con el checkbox."); return; }
-                            const docData = activeDoctorData || {};
-                            const sig = activeSignature || "";
+                            await _precargarFirmasMedicos(selectedList);
+                            const _sinFZ = _certsSinFirma(selectedList);
+                            if (_sinFZ.length > 0) {
+                              const _seguir = await new Promise((res) =>
+                                showConfirm(_avisoSinFirma(_sinFZ) + "\n\n¿Generar el ZIP de todos modos?", () => res(true))
+                              );
+                              if (!_seguir) return;
+                            }
                             const _miIPSCertSel = currentUser?.empresaId
                               ? companies.find((c) => c.id === currentUser.empresaId) || null
                               : null;
@@ -38003,7 +38062,8 @@ Esta historia clínica debe conservarse mínimo 20 años.
                               const nombre = (p.nombres || 'Paciente').replace(/[^a-zA-Z0-9]/g,'_').substring(0,30);
                               const cc = (p.docNumero || p.cedula || '').replace(/\D/g,'');
                               try {
-                                const html = _generarCertificadoHTMLNormalizado(p, docData, sig, _miIPSCertSel);
+                                const _fZ = _firmaDeHC(p);
+                                const html = _generarCertificadoHTMLNormalizado(p, _fZ.dd, _fZ.sig, _miIPSCertSel);
                                 // verificación de identidad: el PDF debe contener la cédula
                                 const blob = await _htmlToPdfBlob(html, cc || undefined);
                                 zip.file(`${String(i+1).padStart(2,'0')}_${nombre}_${cc}.pdf`, blob);
@@ -38041,9 +38101,12 @@ Esta historia clínica debe conservarse mínimo 20 años.
                             );
                             const headMatchAll = sampleAll.match(/<head>([\s\S]*?)<\/head>/i);
                             const sharedHeadAll = headMatchAll ? headMatchAll[1] : "";
+                            const _sinFA = _certsSinFirma(filtered);
+                            if (_sinFA.length > 0) showAlert(_avisoSinFirma(_sinFA));
                             // Generar todos los certificados concatenados
                             const certsAll = filtered.map((p, idx) => {
-                              const full = _generarCertificadoHTMLNormalizado(p, docData, sig, _miIPSCertAll);
+                              const _fA = _firmaDeHC(p);
+                              const full = _generarCertificadoHTMLNormalizado(p, _fA.dd, _fA.sig, _miIPSCertAll);
                               const bm = full.match(/<body[^>]*>([\s\S]*)<\/body>/i);
                               const body = bm ? bm[1] : full;
                               const isLast = idx === filtered.length - 1;
@@ -38254,8 +38317,8 @@ Esta historia clínica debe conservarse mínimo 20 años.
                               </div>
                               <button
                                 onClick={() => {
-                                  const doc = activeDoctorData || {};
-                                  const sig = activeSignature || "";
+                                  const { dd: doc, sig } = _firmaDeHC(p);
+                                  if (!sig) showAlert(_avisoSinFirma([p.nombres || p.docNumero || "?"]));
                                   // ── Usa el MISMO generador que la HC - certificado idéntico ──
                                   const _miIPSC2 = currentUser?.empresaId
                                     ? companies.find(
